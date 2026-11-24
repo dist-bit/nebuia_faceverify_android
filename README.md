@@ -183,7 +183,7 @@ No hay indicaciones para el cliente. La librería revisa cada cuadro de la cáma
 4. Si en 5 s no se juntan 3 cuadros (`maxCaptureWindowMs`), se envían los que haya. Si en 4 s no hay suficientes, las reglas se relajan solas (`relaxAfterMs`). Si en 20 s no hubo ninguno, el resultado es `CAPTURE_TIMEOUT`.
 5. Si el rostro está oscuro, la pantalla sube su brillo al máximo para iluminarlo.
 
-Cada cuadro se reduce a 800 px por el lado mayor, en JPEG con calidad 80 (unos 35 KB). Con 3 cuadros más la foto de la 1:1 se envían unos 140 KB. Los umbrales se ajustan con `FaceVerifyConfig(quality = QualityThresholds(...))` según las pruebas de campo.
+Cada cuadro se reduce a 800 px por el lado mayor, en JPEG con calidad 80 (35 a 40 KB). Con 3 cuadros más la foto de la 1:1 se envían entre 137 y 163 KB por verificación (medido en un POCO F8 Ultra). La calidad se mantiene así a propósito: la prueba de vida necesita detalle (moiré, bordes de pantalla, textura) para detectar suplantaciones, así que no conviene bajar `maxImageSide` ni `jpegQuality` para ahorrar datos. Los umbrales se ajustan con `FaceVerifyConfig(quality = QualityThresholds(...))` según las pruebas de campo.
 
 ## Personalizar textos y colores
 
