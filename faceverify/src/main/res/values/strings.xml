@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Textos de la pantalla de verificación. La app puede reemplazar cualquiera
+     definiendo un string con el mismo nombre en su propio strings.xml. -->
+<resources>
+    <string name="nebuia_fv_title">Estamos confirmando que eres tú</string>
+    <string name="nebuia_fv_subtitle_capture">Mira tu pantalla un momento</string>
+    <string name="nebuia_fv_subtitle_verifying">Verificando…</string>
+    <string name="nebuia_fv_success">Listo, eres tú</string>
+    <string name="nebuia_fv_cancel">Cancelar</string>
+    <string name="nebuia_fv_privacy">Usamos tu imagen solo para esta verificación. No se guarda en tu teléfono.</string>
+
+    <string name="nebuia_fv_hint_no_face">Mira de frente a tu pantalla</string>
+    <string name="nebuia_fv_hint_too_far">Acerca un poco el teléfono</string>
+    <string name="nebuia_fv_hint_too_close">Aleja un poco el teléfono</string>
+    <string name="nebuia_fv_hint_off_center">Pon el teléfono frente a tu rostro</string>
+    <string name="nebuia_fv_hint_too_dark">Busca un lugar con más luz</string>
+    <string name="nebuia_fv_hint_too_bright">Evita la luz directa en tu rostro</string>
+    <string name="nebuia_fv_hint_blurry">Mantén el teléfono quieto</string>
+</resources>

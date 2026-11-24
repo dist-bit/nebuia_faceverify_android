@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="nebuia_fv_background">#11161C</color>
+    <color name="nebuia_fv_text">#F1F4F8</color>
+    <color name="nebuia_fv_text_secondary">#A7B0BC</color>
+    <color name="nebuia_fv_primary">#7DB3F0</color>
+    <color name="nebuia_fv_icon_background">#1D2833</color>
+    <color name="nebuia_fv_success">#5CC98A</color>
+</resources>
