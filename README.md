@@ -29,38 +29,40 @@ App del banco ◄── FaceVerifyResult (estado, votos, similitud, tiempos, equ
 
 ## Instalación
 
-**Opción A: JitPack** (el repositorio es privado: requiere una cuenta de JitPack con acceso y su token en `gradle.properties`).
+El repositorio es privado, así que la librería no se publica en JitPack: NebuIA la entrega como un **repositorio Maven en una carpeta** (recomendado) o como un AAR suelto. La guía de integración para el banco está en [docs/Guia-Integracion-FaceVerify-Android.pdf](docs/Guia-Integracion-FaceVerify-Android.pdf).
 
-```groovy
-// settings.gradle
+**Opción A: repositorio Maven local.** Se descomprime `nebuia-faceverify-android-<versión>-maven.zip` en el proyecto, por ejemplo en `libs/maven`, y Gradle resuelve solo las dependencias:
+
+```kotlin
+// settings.gradle.kts
 dependencyResolutionManagement {
     repositories {
-        maven {
-            url "https://jitpack.io"
-            credentials { username = authToken }   // authToken=<token de JitPack> en gradle.properties
-        }
+        google()
+        mavenCentral()
+        maven { url = uri("libs/maven") }
     }
 }
 
-// app/build.gradle
+// app/build.gradle.kts
 dependencies {
-    implementation 'com.github.dist-bit:nebuia_faceverify_android:0.1.0'
+    implementation("com.github.dist-bit:nebuia_faceverify_android:0.1.0")
 }
 ```
 
-**Opción B: AAR.** Compilar con `./gradlew :faceverify:assembleRelease` y copiar `faceverify/build/outputs/aar/faceverify-release.aar` a `app/libs/`. Como el AAR no incluye sus dependencias, se agregan a mano:
+**Opción B: AAR.** Se copia `nebuia_faceverify_android-<versión>.aar` a `app/libs/` y, como el AAR no incluye sus dependencias, se agregan a mano:
 
-```groovy
+```kotlin
 dependencies {
-    implementation files('libs/faceverify-release.aar')
-    implementation 'androidx.core:core-ktx:1.13.1'
-    implementation 'androidx.activity:activity-ktx:1.9.1'
-    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.8.4'
-    implementation 'androidx.camera:camera-core:1.3.4'
-    implementation 'androidx.camera:camera-camera2:1.3.4'
-    implementation 'androidx.camera:camera-lifecycle:1.3.4'
-    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
+    implementation(files("libs/nebuia_faceverify_android-0.1.0.aar"))
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.activity:activity-ktx:1.9.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
+    implementation("androidx.camera:camera-core:1.3.4")
+    implementation("androidx.camera:camera-camera2:1.3.4")
+    implementation("androidx.camera:camera-lifecycle:1.3.4")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("org.jetbrains.kotlin:kotlin-parcelize-runtime:1.9.24")
 }
 ```
 
@@ -226,7 +228,11 @@ La demo crea la sesión con la llave de pruebas (en producción eso lo hace el b
 ./gradlew :faceverify:testDebugUnitTest   # pruebas: respuestas, reglas de captura, ráfaga, llamadas HTTP
 ./gradlew :faceverify:assembleRelease     # AAR
 ./gradlew :app:assembleRelease            # APK de la demo
+./gradlew :faceverify:publishReleasePublicationToEntregaRepository   # repositorio Maven en faceverify/build/repo-entrega
+python3 docs/guia/generar_guia.py         # guía de integración en PDF (requiere reportlab)
 ```
+
+**Publicar una versión:** subir `version` en `faceverify/build.gradle`, actualizar `VERSION` y `FECHA` en `docs/guia/generar_guia.py`, generar los artefactos de arriba, etiquetar (`git tag <versión>`) y crear el Release de GitHub con el zip del repositorio Maven, el AAR y el APK de la demo.
 
 Se necesita JDK 17 y el NDK 27.0.12077973 (lo instala Android Studio desde el SDK Manager).
 
@@ -237,3 +243,4 @@ Se necesita JDK 17 y el NDK 27.0.12077973 (lo instala Android Studio desde el SD
 | `faceverify/src/main/cpp/` | Detector de rostro (RFB-320 sobre ncnn 20230816, precompilado) |
 | `faceverify/src/main/assets/nebuia_fv_face.*` | Modelo del detector (el mismo `det1` de `nebuia_native_android`) |
 | `app/` | App demo |
+| `docs/` | Guía de integración para el banco (PDF) y su generador (`docs/guia/generar_guia.py`) |

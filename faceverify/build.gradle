@@ -88,6 +88,14 @@ dependencies {
 
 afterEvaluate {
     publishing {
+        repositories {
+            // Repositorio Maven en una carpeta, para entregar la librería sin JitPack:
+            // ./gradlew :faceverify:publishReleasePublicationToEntregaRepository
+            maven {
+                name = 'entrega'
+                url = layout.buildDirectory.dir('repo-entrega')
+            }
+        }
         publications {
             release(MavenPublication) {
                 from components.release
