@@ -2,9 +2,7 @@ package com.distbit.faceverify.internal
 
 import android.Manifest
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -42,16 +40,16 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * Pantalla de verificación: un aviso breve, sin vista de cámara ni óvalo.
- * La cámara frontal corre sin mostrarse, toma la foto cuando hay buena calidad
- * y la envía a las dos URLs.
+ * Pantalla de verificación. Por seguridad no revela que se analiza el rostro: muestra un
+ * "Procesando tu operación" neutro, sin vista de cámara, sin óvalo y sin indicaciones.
+ * La cámara frontal corre sin mostrarse, toma una ráfaga cuando hay un rostro, elige los
+ * mejores cuadros, se apaga y los envía al servidor.
  */
 internal class FaceVerifyActivity : ComponentActivity(), FaceCaptureAnalyzer.Listener {
 
     companion object {
         const val EXTRA_REQUEST = "com.distbit.faceverify.REQUEST"
         const val EXTRA_RESULT = "com.distbit.faceverify.RESULT"
-        private const val HINT_INTERVAL_MS = 1_200L
     }
 
     private lateinit var request: FaceVerifyRequest
@@ -69,15 +67,17 @@ internal class FaceVerifyActivity : ComponentActivity(), FaceCaptureAnalyzer.Lis
 
     private val startedAtEpoch = System.currentTimeMillis()
     private val startedClock = SystemClock.elapsedRealtime()
-    private var cameraStartedClock = 0L
-    private var lastHintClock = 0L
-    private var lastIssue: QualityIssue? = null
     private var brightnessBoosted = false
     private var finished = false
 
+    /** Cuadros descartados por motivo, para la bitácora. */
+    private val rejectedFrames = linkedMapOf<String, Int>()
+    private var relaxedFrames = 0
+
     private val captureTimeout = Runnable {
+        captureAnalyzerStats()
         stopCamera()
-        finishWith(FaceVerifyStatus.CAPTURE_TIMEOUT, message = "Último problema de calidad: ${lastIssue ?: "ninguno"}")
+        finishWith(FaceVerifyStatus.CAPTURE_TIMEOUT, message = "No hubo un rostro utilizable a tiempo")
     }
 
     private val permissionLauncher =
@@ -106,7 +106,9 @@ internal class FaceVerifyActivity : ComponentActivity(), FaceCaptureAnalyzer.Lis
         cancel.setOnClickListener { finishWith(FaceVerifyStatus.CANCELLED) }
         onBackPressedDispatcher.addCallback(this) { finishWith(FaceVerifyStatus.CANCELLED) }
 
-        subtitle.setText(R.string.nebuia_fv_subtitle_capture)
+        if (request.config.showPrivacyNotice) {
+            findViewById<View>(R.id.nebuia_fv_privacy).visibility = View.VISIBLE
+        }
 
         lifecycleScope.launch {
             val ready = withContext(Dispatchers.Default) { NativeFaceDetector.ensureLoaded(applicationContext) }
@@ -150,13 +152,12 @@ internal class FaceVerifyActivity : ComponentActivity(), FaceCaptureAnalyzer.Lis
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .setOutputImageRotationEnabled(true)
                     .build()
-                val frameAnalyzer = FaceCaptureAnalyzer(request.config.quality, this)
+                val frameAnalyzer = FaceCaptureAnalyzer(request.config, this)
                 analysis.setAnalyzer(analysisExecutor, frameAnalyzer)
                 analyzer = frameAnalyzer
 
                 provider.unbindAll()
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
-                cameraStartedClock = SystemClock.elapsedRealtime()
                 handler.postDelayed(captureTimeout, request.config.captureTimeoutMs)
             } catch (e: Exception) {
                 finishWith(FaceVerifyStatus.CAMERA_ERROR, message = e.message ?: e.javaClass.simpleName)
@@ -173,14 +174,18 @@ internal class FaceVerifyActivity : ComponentActivity(), FaceCaptureAnalyzer.Lis
         }
     }
 
+    private fun captureAnalyzerStats() {
+        analyzer?.let { relaxedFrames = it.relaxedFrames }
+    }
+
     // ── FaceCaptureAnalyzer.Listener (hilo de análisis) ──────────────────────
 
     override fun onIssue(issue: QualityIssue) {
         runOnUiThread { handleIssue(issue) }
     }
 
-    override fun onCaptured(frame: Bitmap) {
-        runOnUiThread { handleCaptured(frame) }
+    override fun onCaptured(selection: FrameSelection) {
+        runOnUiThread { handleCaptured(selection) }
     }
 
     override fun onAnalyzerError(error: Throwable) {
@@ -192,41 +197,26 @@ internal class FaceVerifyActivity : ComponentActivity(), FaceCaptureAnalyzer.Lis
 
     private fun handleIssue(issue: QualityIssue) {
         if (finished) return
-        lastIssue = issue
+        rejectedFrames[issue.name] = (rejectedFrames[issue.name] ?: 0) + 1
         // Sin vista de cámara, la pantalla sirve de luz: se sube el brillo si el rostro está oscuro.
         if (issue == QualityIssue.TOO_DARK && !brightnessBoosted) {
             brightnessBoosted = true
             window.attributes = window.attributes.apply { screenBrightness = 1f }
         }
-        val now = SystemClock.elapsedRealtime()
-        val showHints = now - cameraStartedClock >= request.config.quality.hintAfterMs
-        if (showHints && now - lastHintClock >= HINT_INTERVAL_MS) {
-            lastHintClock = now
-            subtitle.setText(hintFor(issue))
-        }
     }
 
-    private fun handleCaptured(frame: Bitmap) {
-        if (finished) {
-            frame.recycle()
-            return
-        }
+    private fun handleCaptured(selection: FrameSelection) {
+        if (finished) return
         handler.removeCallbacks(captureTimeout)
         val captureMs = SystemClock.elapsedRealtime() - startedClock
+        captureAnalyzerStats()
+        // El texto no cambia al enviar: la pantalla no revela las fases.
         stopCamera()
-        subtitle.setText(R.string.nebuia_fv_subtitle_verifying)
 
         verifyJob = lifecycleScope.launch {
             val config = request.config
-            val jpeg = withContext(Dispatchers.Default) {
-                try {
-                    JpegEncoder.encode(frame, config.maxImageSide, config.jpegQuality)
-                } finally {
-                    frame.recycle()
-                }
-            }
             val networkStart = SystemClock.elapsedRealtime()
-            val outcome = FaceVerifyApi(config).run(jpeg, request)
+            val outcome = FaceVerifyApi(config).run(selection, request)
             val networkMs = SystemClock.elapsedRealtime() - networkStart
 
             val status = ResultMapper.status(outcome.liveness, outcome.match)
@@ -235,7 +225,8 @@ internal class FaceVerifyActivity : ComponentActivity(), FaceCaptureAnalyzer.Lis
                 outcome = outcome,
                 captureMs = captureMs,
                 networkMs = networkMs,
-                imageBytes = jpeg.size,
+                uploadBytes = selection.livenessFrames.sumOf { it.size } +
+                    (if (outcome.match != null) selection.verifyFrame.size else 0),
                 message = ResultMapper.message(status, outcome.liveness, outcome.match),
             )
             if (status == FaceVerifyStatus.APPROVED && config.successDisplayMs > 0) {
@@ -248,19 +239,8 @@ internal class FaceVerifyActivity : ComponentActivity(), FaceCaptureAnalyzer.Lis
 
     // ── UI ──────────────────────────────────────────────────────────────────
 
-    private fun hintFor(issue: QualityIssue): Int = when (issue) {
-        QualityIssue.NO_FACE -> R.string.nebuia_fv_hint_no_face
-        QualityIssue.TOO_FAR -> R.string.nebuia_fv_hint_too_far
-        QualityIssue.TOO_CLOSE -> R.string.nebuia_fv_hint_too_close
-        QualityIssue.OFF_CENTER -> R.string.nebuia_fv_hint_off_center
-        QualityIssue.TOO_DARK -> R.string.nebuia_fv_hint_too_dark
-        QualityIssue.TOO_BRIGHT -> R.string.nebuia_fv_hint_too_bright
-        QualityIssue.BLURRY -> R.string.nebuia_fv_hint_blurry
-    }
-
     private fun showSuccess() {
-        icon.setImageResource(R.drawable.nebuia_fv_ic_success)
-        icon.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.nebuia_fv_success))
+        icon.visibility = View.VISIBLE
         title.setText(R.string.nebuia_fv_success)
         subtitle.visibility = View.INVISIBLE
         progress.visibility = View.INVISIBLE
@@ -274,7 +254,7 @@ internal class FaceVerifyActivity : ComponentActivity(), FaceCaptureAnalyzer.Lis
         outcome: FaceVerifyApi.Outcome? = null,
         captureMs: Long = 0,
         networkMs: Long = 0,
-        imageBytes: Int = 0,
+        uploadBytes: Int = 0,
         message: String? = null,
     ) = FaceVerifyResult(
         status = status,
@@ -284,7 +264,9 @@ internal class FaceVerifyActivity : ComponentActivity(), FaceCaptureAnalyzer.Lis
         liveness = outcome?.liveness?.let(ResultMapper::liveness),
         match = outcome?.match?.let(ResultMapper::match),
         timings = Timings(captureMs, networkMs, SystemClock.elapsedRealtime() - startedClock),
-        imageBytes = imageBytes,
+        uploadBytes = uploadBytes,
+        rejectedFrames = rejectedFrames.toMap(),
+        relaxedFrames = relaxedFrames,
         startedAt = startedAtEpoch,
         device = DeviceInfo.describe(),
         network = DeviceInfo.network(this),

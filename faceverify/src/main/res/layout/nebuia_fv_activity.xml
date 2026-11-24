@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Sin vista de cámara: solo el aviso. La cámara frontal corre sin mostrarse. -->
+<!-- Pantalla neutra: sin vista de cámara ni menciones al rostro. La cámara frontal corre sin
+     mostrarse. El ícono solo aparece al terminar con éxito. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -20,15 +21,16 @@
             android:layout_height="96dp"
             android:background="@drawable/nebuia_fv_icon_background"
             android:contentDescription="@null"
+            android:layout_marginBottom="28dp"
             android:padding="24dp"
-            android:src="@drawable/nebuia_fv_ic_shield"
-            android:tint="@color/nebuia_fv_primary" />
+            android:src="@drawable/nebuia_fv_ic_success"
+            android:tint="@color/nebuia_fv_success"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/nebuia_fv_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="28dp"
             android:gravity="center"
             android:text="@string/nebuia_fv_title"
             android:textColor="@color/nebuia_fv_text"
@@ -42,7 +44,7 @@
             android:layout_marginTop="10dp"
             android:accessibilityLiveRegion="polite"
             android:gravity="center"
-            android:minLines="2"
+            android:text="@string/nebuia_fv_subtitle"
             android:textColor="@color/nebuia_fv_text_secondary"
             android:textSize="16sp" />
 
@@ -72,7 +74,8 @@
             android:gravity="center"
             android:text="@string/nebuia_fv_privacy"
             android:textColor="@color/nebuia_fv_text_secondary"
-            android:textSize="12sp" />
+            android:textSize="12sp"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/nebuia_fv_cancel"

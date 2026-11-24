@@ -111,8 +111,8 @@ class MainActivity : ComponentActivity() {
             FaceVerifyStatus.REJECTED_SPOOF -> "No autorizada: posible suplantación" to Color.RED
             FaceVerifyStatus.REJECTED_MISMATCH -> "No autorizada: el rostro no coincide" to Color.RED
             FaceVerifyStatus.NOT_ENROLLED -> "El cliente no tiene rostro registrado" to Color.RED
-            FaceVerifyStatus.NO_FACE, FaceVerifyStatus.CAPTURE_TIMEOUT ->
-                "No se pudo tomar la foto, intenta de nuevo" to Color.rgb(200, 120, 0)
+            FaceVerifyStatus.NO_FACE, FaceVerifyStatus.CAPTURE_TIMEOUT, FaceVerifyStatus.INCONCLUSIVE ->
+                "No se pudo confirmar, intenta de nuevo" to Color.rgb(200, 120, 0)
             FaceVerifyStatus.CANCELLED -> "Verificación cancelada" to Color.DKGRAY
             FaceVerifyStatus.CAMERA_PERMISSION_DENIED -> "Sin permiso de cámara" to Color.RED
             FaceVerifyStatus.NETWORK_ERROR -> "Sin conexión con el servidor" to Color.RED
@@ -123,10 +123,15 @@ class MainActivity : ComponentActivity() {
             appendLine("estado      ${r.status}")
             appendLine("folio       ${r.operationId}")
             r.match?.let { appendLine("1:1         match=${it.match} similitud=${it.similarity?.let { s -> "%.3f".format(s) }} http=${it.httpStatus} intentos=${it.attempts}") }
-            r.liveness?.let { appendLine("vida        spoof=${it.isSpoof} http=${it.httpStatus} intentos=${it.attempts}") }
-            r.liveness?.detail?.let { appendLine("            $it") }
+            r.liveness?.let {
+                appendLine("vida        live=${it.live} motivo=${it.reason ?: "-"} cuadros=${it.framesSent} votos=${it.liveVotes ?: "-"}/${it.spoofVotes ?: "-"} http=${it.httpStatus} intentos=${it.attempts}")
+            }
             appendLine("tiempos     captura=${r.timings.captureMs} ms  red=${r.timings.networkMs} ms  total=${r.timings.totalMs} ms")
-            appendLine("foto        ${"%.1f".format(r.imageBytes / 1024.0)} KB (x2 llamadas)")
+            appendLine("enviado     ${"%.1f".format(r.uploadBytes / 1024.0)} KB")
+            if (r.rejectedFrames.isNotEmpty()) {
+                appendLine("descartes   ${r.rejectedFrames.entries.joinToString(" ") { "${it.key}=${it.value}" }}")
+            }
+            if (r.relaxedFrames > 0) appendLine("relajado    ${r.relaxedFrames} cuadros")
             appendLine("equipo      ${r.device}")
             appendLine("red         ${r.network ?: "-"}")
             r.message?.let { appendLine("detalle     $it") }
@@ -162,12 +167,12 @@ class MainActivity : ComponentActivity() {
         val sent = entries.filter { it.optLong("network_ms") > 0 }
         val avgTotal = sent.map { it.optLong("total_ms") }.average()
         val avgNetwork = sent.map { it.optLong("network_ms") }.average()
-        val avgKb = sent.map { it.optInt("image_bytes") / 1024.0 }.average()
+        val avgKb = sent.map { it.optInt("upload_bytes") / 1024.0 }.average()
         stats.text = buildString {
             append("Intentos: ${entries.size} · aprobados: $approved (${approved * 100 / entries.size}%)")
             if (sent.isNotEmpty()) {
                 append("\nPromedio: total ${"%.1f".format(avgTotal / 1000)} s · red ${"%.1f".format(avgNetwork / 1000)} s")
-                append(" · foto ${"%.0f".format(avgKb)} KB")
+                append(" · enviado ${"%.0f".format(avgKb)} KB")
             }
         }
     }

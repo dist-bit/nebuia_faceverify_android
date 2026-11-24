@@ -2,21 +2,23 @@
 
 Verificación facial para confirmar que quien autoriza una operación (una transferencia, el alta de un beneficiario, un cambio de datos) es el titular de la cuenta.
 
-El cliente solo ve un aviso breve, **"Estamos confirmando que eres tú"**. No ve la cámara, no hay óvalo y no tiene que hacer gestos. La librería toma una foto con la cámara frontal, revisa en el celular que tenga buena calidad y la envía a dos URLs del servidor:
+**Por seguridad, el cliente no se da cuenta de que se analiza su rostro.** Solo ve una pantalla neutra, "Procesando tu operación · Esto toma unos segundos". No ve la cámara, no hay óvalo, no hay indicaciones y no tiene que hacer gestos. Mientras tanto, la cámara frontal toma una ráfaga de cuadros cuando detecta un rostro, la librería elige los mejores, apaga la cámara y los envía al servidor:
 
-1. **Prueba de vida**: ¿es una persona real o una foto, pantalla, video o máscara?
-2. **Comparación 1:1**: ¿es la misma persona cuyo rostro está registrado?
+1. **Prueba de vida con varios cuadros**: el servidor vota con todos (una foto, pantalla o máscara se delata en al menos uno) y además comprueba que todos sean de la misma persona.
+2. **Comparación 1:1**: con el mejor cuadro, ¿es la misma persona cuyo rostro está registrado?
 
 La app recibe un resultado y decide qué hacer: continuar, pedir un reintento o pedir una validación adicional.
 
 ```
-App del banco ──► FaceVerify ──► cámara frontal (sin vista) ──► control de calidad en el celular
+App del banco ──► FaceVerify ──► cámara frontal (sin vista) ──► ráfaga: califica cuadros, guarda los mejores
                                                                       │
-                                    ┌──────── POST prueba de vida ◄───┤ (en paralelo)
-                                    └──────── POST comparación 1:1 ◄──┘
+                     POST nonce ──► POST prueba de vida (3 cuadros) ◄─┤ (en paralelo)
+                                    POST comparación 1:1 (el mejor) ◄─┘
                                                      │
-App del banco ◄── FaceVerifyResult (estado, similitud, tiempos, equipo, red)
+App del banco ◄── FaceVerifyResult (estado, votos, similitud, tiempos, equipo, red)
 ```
+
+> **Cumplimiento.** Que la pantalla no mencione el rostro debe estar cubierto por el aviso de privacidad y el consentimiento que el cliente da al registrar su rostro. Android siempre muestra su indicador de cámara en uso (el punto verde) mientras la cámara está encendida; la librería no lo oculta y apaga la cámara en cuanto tiene los cuadros. Si cumplimiento pide un aviso en cada verificación, se activa con `showPrivacyNotice = true`.
 
 ## Requisitos
 
@@ -74,6 +76,7 @@ class TransferenciaActivity : ComponentActivity() {
         when (resultado.status) {
             FaceVerifyStatus.APPROVED -> ejecutarTransferencia()
             FaceVerifyStatus.NO_FACE,
+            FaceVerifyStatus.INCONCLUSIVE,
             FaceVerifyStatus.CAPTURE_TIMEOUT,
             FaceVerifyStatus.NETWORK_ERROR -> ofrecerReintento()
             FaceVerifyStatus.CANCELLED -> Unit
@@ -104,48 +107,54 @@ class TransferenciaActivity : ComponentActivity() {
 | `status` | Qué pasó | Qué hacer |
 |---|---|---|
 | `APPROVED` | Persona real y es el titular. | Continuar la operación. |
-| `REJECTED_SPOOF` | La prueba de vida detectó una suplantación. | No continuar; pedir validación adicional. |
+| `REJECTED_SPOOF` | La mayoría de los cuadros fue suplantación, o los cuadros eran de personas distintas. | No continuar; pedir validación adicional. |
 | `REJECTED_MISMATCH` | Persona real, pero no es el titular. | No continuar; pedir validación adicional. |
 | `NOT_ENROLLED` | El cliente no tiene rostro registrado (404). | Pedir otro factor o enrolar. |
-| `NO_FACE` | El servidor no encontró rostro en la foto (422). | Reintentar. |
-| `CAPTURE_TIMEOUT` | No se logró una foto con buena calidad a tiempo. | Reintentar. |
+| `NO_FACE` | El servidor no encontró rostro en las fotos. | Reintentar. |
+| `INCONCLUSIVE` | La votación de prueba de vida empató. | Reintentar. |
+| `CAPTURE_TIMEOUT` | No hubo un rostro utilizable en 20 s. | Reintentar. |
 | `CANCELLED` | El cliente canceló. | Regresar a la operación. |
 | `CAMERA_PERMISSION_DENIED` | No dio permiso de cámara. | Explicar por qué se necesita. |
 | `CAMERA_ERROR` | Sin cámara frontal o no se pudo abrir. | Pedir otro factor. |
 | `NETWORK_ERROR` | Sin respuesta después de los reintentos. | Reintentar. |
-| `AUTH_ERROR` | Token inválido o vencido (401/403). | Pedir un token nuevo al backend. |
+| `AUTH_ERROR` | Token inválido o vencido, o nonce rechazado (401/403). | Pedir un token nuevo al backend. |
 | `SERVER_ERROR` | 5xx, 400 o respuesta con formato desconocido. | Reintentar o pedir otro factor. |
 
 Si la prueba de vida detecta suplantación, el resultado es `REJECTED_SPOOF` aunque la comparación 1:1 coincida.
 
 `FaceVerifyResult` también trae, para la bitácora y el informe del POC:
 
-- `liveness`: `isSpoof`, `detail`, código HTTP, intentos, duración y la respuesta completa.
+- `liveness`: `live`, `reason` (`spoof`, `mismatch`, `no_face`, `unclear`), cuadros enviados, votos, código HTTP, intentos, duración y la respuesta completa.
 - `match`: `match`, `similarity`, `isSpoof`, código HTTP, intentos, duración y la respuesta completa.
 - `timings`: captura, red y total, en milisegundos.
-- `imageBytes`: tamaño de la foto. Viaja una vez en cada llamada.
+- `uploadBytes`: bytes de imagen enviados (los cuadros de prueba de vida más la foto de la 1:1).
+- `rejectedFrames` y `relaxedFrames`: cuántos cuadros se descartaron y por qué (`NO_FACE`, `OFF_CENTER`, `TOO_DARK`...), y cuántos entraron con reglas relajadas. Sirve para entender por qué una captura tardó.
 - `device`, `network` (`wifi`/`celular`), `startedAt`, `operationId`, `sdkVersion`.
 - `message`: detalle técnico cuando no se aprueba.
 - `toLogJson()`: todo lo anterior en una línea JSON, sin la imagen ni el token.
 
 ## API del servidor
 
-La librería habla con un servidor tipo **face_id** de NebuIA en la URL que se configure. Las dos llamadas son `POST multipart/form-data`:
+La librería habla con un servidor tipo **face_id** de NebuIA en la URL que se configure. Todas las llamadas son `POST`; las de imagen son `multipart/form-data`:
 
 | Llamada | URL por defecto | Campos | Respuesta esperada |
 |---|---|---|---|
-| Prueba de vida | `{base}/v1/spoofing` | `image` | `200 {"is_spoof": false, "detail": "LIVE ..."}` |
-| Comparación 1:1 | `{base}/v1/faces/verify` | `image`, `id` | `200 {"match": true, "similarity": 0.92, "is_spoof": false, "spoof_detail": "..."}` |
+| Nonce | `{base}/v1/liveness/nonce` | — | `200 {"nonce": "...", "expires_in": 120}` |
+| Prueba de vida | `{base}/v1/liveness-batch` | `images` (uno por cuadro, 3 por defecto; el último es el de rostro más grande), `nonce` | `200 {"live": true, "frames": 3, "valid": 3, "votes": {"live": 3, "spoof": 0}}` o `{"live": false, "reason": "spoof"}` |
+| Comparación 1:1 | `{base}/v1/faces/verify` | `image`, `id` | `200 {"match": true, "similarity": 0.92, "is_spoof": false}` |
 
-Las dos llamadas también llevan `operation_id` y `operation_type` (si se dieron) y los `extraFields` de la configuración. Los errores se esperan como `{"error": "..."}` con 401/403 (token), 404 (sin registro), 422 (sin rostro o suplantación) o 5xx.
+El nonce es de un solo uso y evita que se reenvíe una captura grabada; si hay que reintentar la prueba de vida, la librería pide uno nuevo. Las llamadas de imagen también llevan `operation_id` y `operation_type` (si se dieron) y los `extraFields`. Los errores se esperan como `{"error": "..."}` con 401/403 (token o nonce), 404 (sin registro), 422 (sin rostro o suplantación) o 5xx. La librería también entiende la prueba de vida de un solo cuadro (`/v1/spoofing`, `{"is_spoof": false}`).
 
 Si el servidor del banco usa otras rutas o nombres de campo, se arma la configuración a mano:
 
 ```kotlin
 val config = FaceVerifyConfig(
-    livenessUrl = "https://api.banco.com/biometria/v2/vida?scope=full",
+    livenessUrl = "https://api.banco.com/biometria/v2/vida",
     verifyUrl = "https://api.banco.com/biometria/v2/verificar",
+    nonceUrl = "https://api.banco.com/biometria/v2/nonce",   // null si no se usa
     headers = mapOf("Authorization" to "Bearer $token", "X-Canal" to "app"),
+    livenessImageField = "images",
+    livenessFrames = 3,           // 1-8
     imageField = "image",
     customerIdField = "id",
     parallelRequests = true,      // false: primero prueba de vida y, solo si pasa, 1:1
@@ -155,21 +164,26 @@ val config = FaceVerifyConfig(
 )
 ```
 
-## Control de calidad en el celular
+## Captura en el celular
 
-Antes de enviar, la librería revisa cada cuadro de la cámara:
+No hay indicaciones para el cliente. La librería revisa cada cuadro de la cámara y solo usa los que cumplen estas reglas:
 
-| Regla | Valor por defecto | Indicación al cliente |
+| Regla | Valor por defecto | Relajada (después de 4 s) |
 |---|---|---|
-| Hay un rostro con confianza ≥ 0.8 | `minFaceConfidence` | "Mira de frente a tu pantalla" |
-| Ancho del rostro entre 22% y 85% de la imagen | `minFaceWidthRatio`, `maxFaceWidthRatio` | "Acerca / Aleja un poco el teléfono" |
-| Centro del rostro a menos de 25% del centro | `maxCenterOffset` | "Pon el teléfono frente a tu rostro" |
-| Brillo del rostro entre 55 y 220 (de 255) | `minBrightness`, `maxBrightness` | "Busca un lugar con más luz" / "Evita la luz directa en tu rostro" |
-| Nitidez ≥ 15 | `minSharpness` | "Mantén el teléfono quieto" |
+| Hay un rostro con confianza suficiente | ≥ 0.8 (`minFaceConfidence`) | ≥ 0.7 |
+| Ancho del rostro respecto a la imagen | 22% a 85% (`minFaceWidthRatio`, `maxFaceWidthRatio`) | desde 13% |
+| El rostro no está cortado por el borde | siempre | siempre |
+| Centro del rostro cerca del centro | a menos de 25% (`maxCenterOffset`) | a menos de 40% |
+| Brillo del rostro (0-255) | 55 a 220 (`minBrightness`, `maxBrightness`) | 35 a 240 |
+| Nitidez | ≥ 15 (`minSharpness`) | ≥ 7.5 |
 
-La foto se toma cuando 3 cuadros seguidos pasan todas las reglas (`stableFrames`), y se envía el más nítido. Las indicaciones aparecen solo si después de 2.5 s todavía no hay foto (`hintAfterMs`). Si el rostro está oscuro, la pantalla sube su brillo al máximo para iluminarlo. Si en 20 s no hay foto (`captureTimeoutMs`), el resultado es `CAPTURE_TIMEOUT`.
+1. Tras 0.5 s de ajuste de la cámara (`warmupMs`), cada cuadro que cumple entra a la ráfaga, como máximo uno cada 150 ms (`minFrameSpacingMs`).
+2. Cada cuadro se califica por nitidez, centrado, tamaño del rostro y confianza del detector.
+3. La ráfaga dura 1.2 s desde el primer cuadro bueno (`captureWindowMs`). Entonces se envían los 3 mejores a la prueba de vida y el mejor de todos a la 1:1.
+4. Si en 5 s no se juntan 3 cuadros (`maxCaptureWindowMs`), se envían los que haya. Si en 4 s no hay suficientes, las reglas se relajan solas (`relaxAfterMs`). Si en 20 s no hubo ninguno, el resultado es `CAPTURE_TIMEOUT`.
+5. Si el rostro está oscuro, la pantalla sube su brillo al máximo para iluminarlo.
 
-La foto se reduce a 800 px por el lado mayor, en JPEG con calidad 80 (unos 50 a 70 KB). Los umbrales son conservadores y se ajustan con `FaceVerifyConfig(quality = QualityThresholds(...))` según las pruebas de campo.
+Cada cuadro se reduce a 800 px por el lado mayor, en JPEG con calidad 80 (unos 35 KB). Con 3 cuadros más la foto de la 1:1 se envían unos 140 KB. Los umbrales se ajustan con `FaceVerifyConfig(quality = QualityThresholds(...))` según las pruebas de campo.
 
 ## Personalizar textos y colores
 
@@ -177,21 +191,21 @@ Para reemplazar un texto o un color, la app define un recurso con el mismo nombr
 
 | Recurso | Valor por defecto |
 |---|---|
-| `nebuia_fv_title` | Estamos confirmando que eres tú |
-| `nebuia_fv_subtitle_capture` | Mira tu pantalla un momento |
-| `nebuia_fv_subtitle_verifying` | Verificando… |
-| `nebuia_fv_success` | Listo, eres tú |
-| `nebuia_fv_privacy` | Usamos tu imagen solo para esta verificación. No se guarda en tu teléfono. |
+| `nebuia_fv_title` | Procesando tu operación |
+| `nebuia_fv_subtitle` | Esto toma unos segundos |
+| `nebuia_fv_success` | Listo |
 | `nebuia_fv_cancel` | Cancelar |
-| `nebuia_fv_hint_*` | Indicaciones de la tabla anterior |
+| `nebuia_fv_privacy` | Usamos tu imagen solo para esta verificación. No se guarda en tu teléfono. (Solo con `showPrivacyNotice = true`.) |
 | `nebuia_fv_background`, `nebuia_fv_text`, `nebuia_fv_text_secondary`, `nebuia_fv_primary`, `nebuia_fv_icon_background`, `nebuia_fv_success` | Colores (también hay versión para modo oscuro) |
 
-Los íconos se reemplazan igual: `nebuia_fv_ic_shield` (mientras verifica) y `nebuia_fv_ic_success`.
+Los textos son neutros a propósito: si se cambian, conviene que tampoco mencionen el rostro ni la identidad, para que se vea igual que cualquier pantalla de "procesando" de la app.
+
+El ícono de éxito se reemplaza igual: `nebuia_fv_ic_success`.
 
 ## Privacidad
 
-- La foto vive solo en memoria: no se escribe en disco ni en logs, y se libera al terminar.
-- La cámara se apaga en cuanto se toma la foto.
+- Los cuadros viven solo en memoria (como JPEG): no se escriben en disco ni en logs, y se liberan al terminar.
+- La cámara se apaga en cuanto se eligen los cuadros.
 - `FaceVerifyConfig.toString()` oculta los valores de los encabezados, así que el token no aparece en logs.
 - En producción las URLs deben ser `https`. La librería no permite tráfico sin cifrar; eso lo decide la app con su `networkSecurityConfig`.
 
@@ -209,7 +223,7 @@ La demo crea la sesión con la llave de pruebas (en producción eso lo hace el b
 ## Desarrollo
 
 ```bash
-./gradlew :faceverify:testDebugUnitTest   # pruebas: respuestas, control de calidad, llamadas HTTP
+./gradlew :faceverify:testDebugUnitTest   # pruebas: respuestas, reglas de captura, ráfaga, llamadas HTTP
 ./gradlew :faceverify:assembleRelease     # AAR
 ./gradlew :app:assembleRelease            # APK de la demo
 ```
@@ -219,7 +233,7 @@ Se necesita JDK 17 y el NDK 27.0.12077973 (lo instala Android Studio desde el SD
 | Ruta | Qué hay |
 |---|---|
 | `faceverify/src/main/java/com/distbit/faceverify/` | API pública: `FaceVerifyContract`, `FaceVerifyConfig`, `FaceVerifyRequest`, `FaceVerifyResult` |
-| `faceverify/src/main/java/com/distbit/faceverify/internal/` | Pantalla, análisis de cuadros, control de calidad, llamadas HTTP e interpretación de respuestas |
+| `faceverify/src/main/java/com/distbit/faceverify/internal/` | Pantalla, análisis de cuadros, reglas de captura, ráfaga (`FramePool`), llamadas HTTP e interpretación de respuestas |
 | `faceverify/src/main/cpp/` | Detector de rostro (RFB-320 sobre ncnn 20230816, precompilado) |
 | `faceverify/src/main/assets/nebuia_fv_face.*` | Modelo del detector (el mismo `det1` de `nebuia_native_android`) |
 | `app/` | App demo |

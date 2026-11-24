@@ -9,7 +9,10 @@ enum class FaceVerifyStatus {
     /** Persona real y es el titular. La operación puede continuar. */
     APPROVED,
 
-    /** La prueba de vida detectó una suplantación (foto, pantalla, video o máscara). */
+    /**
+     * La prueba de vida detectó una suplantación (foto, pantalla, video o máscara), o los
+     * cuadros no eran todos de la misma persona.
+     */
     REJECTED_SPOOF,
 
     /** Persona real, pero no coincide con el rostro registrado. */
@@ -18,8 +21,11 @@ enum class FaceVerifyStatus {
     /** El cliente no tiene rostro registrado en el servidor (HTTP 404 en 1:1). */
     NOT_ENROLLED,
 
-    /** El servidor no encontró un rostro en la foto (HTTP 422). Conviene reintentar. */
+    /** El servidor no encontró un rostro en las fotos. Conviene reintentar. */
     NO_FACE,
+
+    /** La votación de prueba de vida empató (ni mayoría real ni mayoría suplantación). Conviene reintentar. */
+    INCONCLUSIVE,
 
     /** No se logró una captura con buena calidad en el tiempo límite. Conviene reintentar. */
     CAPTURE_TIMEOUT,
@@ -46,11 +52,18 @@ enum class FaceVerifyStatus {
 /** Respuesta de la URL de prueba de vida. */
 @Parcelize
 data class LivenessCheck(
-    /** `true` si el servidor detectó suplantación; `null` si no respondió con ese dato. */
-    val isSpoof: Boolean?,
+    /** `true` persona real, `false` no pasó (ver [reason]), `null` si el servidor no lo dijo. */
+    val live: Boolean?,
+    /** Motivo cuando no pasó: `spoof`, `mismatch` (cuadros de personas distintas), `no_face` o `unclear`. */
+    val reason: String?,
+    /** Cuadros enviados. */
+    val framesSent: Int,
+    /** Votos del servidor (solo con varios cuadros). */
+    val liveVotes: Int?,
+    val spoofVotes: Int?,
     /** Detalle del servidor (`detail` o `error`). */
     val detail: String?,
-    /** Código HTTP; `null` si no hubo respuesta. */
+    /** Código HTTP; `null` si no hubo respuesta, 0 si la respuesta no se pudo interpretar. */
     val httpStatus: Int?,
     val attempts: Int,
     val durationMs: Long,
@@ -79,9 +92,9 @@ data class MatchCheck(
 /** Tiempos en milisegundos. */
 @Parcelize
 data class Timings(
-    /** Desde que se abrió la pantalla hasta tener una foto con buena calidad. */
+    /** Desde que se abrió la pantalla hasta tener las fotos elegidas. */
     val captureMs: Long,
-    /** Desde que salió la foto hasta tener las dos respuestas. */
+    /** Desde que salieron las fotos hasta tener las respuestas. */
     val networkMs: Long,
     /** De punta a punta. */
     val totalMs: Long,
@@ -89,7 +102,7 @@ data class Timings(
 
 /**
  * Todo lo que pasó en una verificación, listo para la bitácora: fecha, operación, resultado,
- * tiempos, tamaño de la foto, dispositivo y tipo de red. No incluye la imagen ni el token.
+ * tiempos, bytes enviados, dispositivo y tipo de red. No incluye imágenes ni el token.
  */
 @Parcelize
 data class FaceVerifyResult(
@@ -100,8 +113,12 @@ data class FaceVerifyResult(
     val liveness: LivenessCheck?,
     val match: MatchCheck?,
     val timings: Timings,
-    /** Tamaño de la foto enviada. Viaja una vez en cada una de las dos llamadas. */
-    val imageBytes: Int,
+    /** Bytes de imagen enviados en total: los cuadros de prueba de vida más la foto de la 1:1. */
+    val uploadBytes: Int,
+    /** Cuadros de la cámara descartados por motivo (`NO_FACE`, `OFF_CENTER`, `TOO_DARK`...). */
+    val rejectedFrames: Map<String, Int>,
+    /** Cuadros de la ráfaga que entraron con las reglas relajadas (0 = no hizo falta relajarlas). */
+    val relaxedFrames: Int,
     /** Inicio, en milisegundos desde epoch. */
     val startedAt: Long,
     /** Fabricante, modelo y versión de Android. */
@@ -125,8 +142,14 @@ data class FaceVerifyResult(
         put("capture_ms", timings.captureMs)
         put("network_ms", timings.networkMs)
         put("total_ms", timings.totalMs)
-        put("image_bytes", imageBytes)
-        put("is_spoof", liveness?.isSpoof ?: JSONObject.NULL)
+        put("upload_bytes", uploadBytes)
+        put("rejected_frames", JSONObject(rejectedFrames))
+        put("relaxed_frames", relaxedFrames)
+        put("frames", liveness?.framesSent ?: 0)
+        put("live", liveness?.live ?: JSONObject.NULL)
+        put("liveness_reason", liveness?.reason ?: JSONObject.NULL)
+        put("live_votes", liveness?.liveVotes ?: JSONObject.NULL)
+        put("spoof_votes", liveness?.spoofVotes ?: JSONObject.NULL)
         put("liveness_detail", liveness?.detail ?: JSONObject.NULL)
         put("liveness_http", liveness?.httpStatus ?: JSONObject.NULL)
         put("match", match?.match ?: JSONObject.NULL)
