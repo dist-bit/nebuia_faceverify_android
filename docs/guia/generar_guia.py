@@ -1,6 +1,7 @@
 """Genera la Guía de integración (E6) con el mismo formato de la Propuesta POC de Bancrea.
 
-Uso:  python3 docs/guia/generar_guia.py [salida.pdf]
+Uso:  python3 docs/guia/generar_guia.py [carpeta de salida]
+Genera la guía completa y, aparte, el documento de registro de rostros.
 Requiere reportlab. Usa Helvetica (como la propuesta), así que el texto debe ser WinAnsi:
 nada de flechas, "mayor o igual" ni emojis.
 """
@@ -33,8 +34,29 @@ LOGO = os.path.join(AQUI, "logo-bancrea.png")
 LOGO_RATIO = 787 / 225
 
 VERSION = "0.1.0"
-FECHA = "24 de noviembre de 2026"
-TITULO_CORTO = "Guía de integración · Verificación biométrica en Android"
+FECHA = "2 de diciembre de 2026"
+PRE_URL = "https://biometricopre.bancrea.com"
+
+# Lo que cambia entre documentos: portada, encabezado y metadatos.
+DOC = {}
+GUIA = {
+    "archivo": "Guia-Integracion-FaceVerify-Android.pdf",
+    "titulo": "Guía de integración · Verificación biométrica en Android",
+    "encabezado": "Guía de integración · Verificación biométrica en Android",
+    "etiqueta": "ENTREGABLE E6 · GUÍA DE INTEGRACIÓN",
+    "lineas": ("Verificación biométrica", "en la app Android"),
+    "subtitulo": "Cómo agregar el módulo NebuIA FaceVerify a la app de Bancrea para confirmar, sin que el "
+                 "cliente lo note, que quien autoriza una operación es realmente el titular de la cuenta.",
+}
+REGISTRO = {
+    "archivo": "Registro-Rostros-FaceVerify.pdf",
+    "titulo": "Registro de rostros de prueba · Verificación biométrica",
+    "encabezado": "Registro de rostros de prueba · Verificación biométrica",
+    "etiqueta": "ENTREGABLE E6 · COMPLEMENTO DE LA GUÍA",
+    "lineas": ("Registro de rostros", "y enlace con la app"),
+    "subtitulo": "Cómo registrar los rostros de los usuarios de prueba en el servicio biométrico de Bancrea "
+                 "y cómo la app los enlaza al verificar una operación.",
+}
 
 # ── Colores y medidas de la propuesta ──────────────────────────────────────────
 BLUE = colors.HexColor("#03539B")
@@ -90,15 +112,14 @@ def draw_cover(c, doc):
     c.rect(56.7, H - 267.9, 45.3, 3, stroke=0, fill=1)
     c.setFillColor(LIGHT)
     c.setFont("Helvetica-Bold", 9)
-    c.drawString(57, H - 287, "ENTREGABLE E6 · GUÍA DE INTEGRACIÓN")
+    c.drawString(57, H - 287, DOC["etiqueta"])
     c.setFillColor(BLUE)
     c.setFont("Helvetica", 30)
-    c.drawString(57, H - 318, "Verificación biométrica")
-    c.drawString(57, H - 354, "en la app Android")
+    c.drawString(57, H - 318, DOC["lineas"][0])
+    c.drawString(57, H - 354, DOC["lineas"][1])
 
     sub = Paragraph(
-        "Cómo agregar el módulo NebuIA FaceVerify a la app de Bancrea para confirmar, sin que el "
-        "cliente lo note, que quien autoriza una operación es realmente el titular de la cuenta.",
+        DOC["subtitulo"],
         ParagraphStyle("sub", fontName="Helvetica", fontSize=11.5, leading=16.5, textColor=GRAY),
     )
     _, h = sub.wrap(440, 200)
@@ -141,7 +162,7 @@ def draw_inner(c, doc):
     c.drawImage(LOGO, 57, H - 50, width=85, height=85 / LOGO_RATIO, mask="auto")
     c.setFillColor(GRAY)
     c.setFont("Helvetica", 8)
-    c.drawRightString(W - M, H - 37, TITULO_CORTO)
+    c.drawRightString(W - M, H - 37, DOC["encabezado"])
     c.setStrokeColor(RULE)
     c.setLineWidth(0.6)
     c.line(M, H - 58.1, W - M, H - 58.1)
@@ -308,6 +329,114 @@ class Flow(Flowable):
 
 
 # ── Contenido ──────────────────────────────────────────────────────────────────
+def seccion_registro():
+    f = section(
+        "Registro de rostros",
+        "Registrar rostros y enlazarlos con la app",
+        "Para verificar a un cliente, su rostro debe estar registrado en el servicio biométrico con un "
+        "identificador. La app usa ese mismo identificador al lanzar la verificación: así se enlazan.",
+    )
+    f.append(table(
+        ["Ambiente de pruebas (PRE)", "Dirección"],
+        [
+            ["Servicio biométrico", PRE_URL],
+            ["Panel de operación", PRE_URL + "/admin/"],
+            ["Estado del servicio", "GET " + PRE_URL + "/v1/health"],
+        ],
+        [0.34, 0.66],
+        mono_cols=(1,),
+    ))
+    f.append(Spacer(1, 3))
+    f.append(P("<font size='8.5' color='#585F65'>Dos nodos internos (PRE-BMF y PRE-BMF2) detrás del balanceador; "
+               "los rostros registrados se replican entre ambos. La dirección de producción la define Bancrea.</font>"))
+
+    f.append(P("1. Elegir el identificador", "h3"))
+    f += bullets([
+        "<b>id</b> (obligatorio): un identificador interno y estable del cliente en el banco, por ejemplo su "
+        "número de cliente o un id biométrico propio. Es la llave que une el rostro con el cliente y no debe cambiar.",
+        "Conviene que el id no contenga datos personales (nombre, CURP, RFC, teléfono): el servicio guarda solo el "
+        "id y el vector biométrico; los datos personales se quedan en los sistemas del banco.",
+        "<b>label</b> (opcional): un texto para leer el catálogo, por ejemplo Prueba-01. Si se omite se usa el id. "
+        "El servicio rechaza etiquetas con CURP, RFC, NSS o identificadores numéricos largos.",
+    ])
+
+    f.append(P("2. Registrar el rostro", "h3"))
+    f.append(P("Registrar es una operación privilegiada: requiere la llave de API y se hace desde el panel o desde un "
+               "servidor del banco, nunca desde la app."))
+    f.append(P("<b>Opción A · Panel de operación.</b> Se entra a <font face='Courier'>/admin/</font> con una llave de "
+               "API de administrador y, en el <b>Catálogo</b>:"))
+    f += bullets([
+        "<b>Enrolar rostro:</b> se captura el ID, la etiqueta (opcional) y la foto (JPG o PNG, un solo rostro, de "
+        "frente). La casilla <b>Foto ya capturada (de archivo)</b> se marca solo para fotos de expediente: omite la "
+        "prueba de vida, que una foto de una foto reprueba por diseño.",
+        "<b>Carga masiva:</b> se suben varias fotos de una vez y el nombre del archivo define el id: "
+        "<font face='Courier'>CLI-000123.jpg</font> queda con id CLI-000123, y "
+        "<font face='Courier'>CLI-000123__Prueba-01.jpg</font> además le pone la etiqueta Prueba-01. "
+        "Se registran como fotos de archivo.",
+    ])
+    f.append(P("<b>Opción B · API, de servidor a servidor.</b> Con una selfie tomada en vivo:"))
+    f.append(code(f"""
+curl -X POST {PRE_URL}/v1/faces \\
+  -H "X-API-Key: <llave de API, solo en servidor>" \\
+  -F "id=CLI-000123" \\
+  -F "label=Prueba-01" \\
+  -F "image=@selfie.jpg"
+
+200 {{"id": "CLI-000123", "label": "Prueba-01", "liveness_checked": true, "is_spoof": false, ...}}
+"""))
+    f.append(Spacer(1, 4))
+    f += bullets([
+        "Para una foto de expediente se agrega <font face='Courier'>-F \"skip_liveness=true\"</font>: el banco "
+        "responde por la procedencia de la imagen.",
+        "Errores: 422 si no hay rostro o se detecta suplantación, 400 si la etiqueta trae datos personales y "
+        "401 si la llave no es válida.",
+        "Para varios rostros se repite la llamada desde el servidor del banco; cada registro se replica a los dos nodos.",
+    ])
+    f.append(callout("<b>Para las pruebas de campo</b>, registren a cada usuario de prueba con una selfie en vivo, de "
+                     "frente y con buena luz, tomada con un celular. Es la condición más parecida a la verificación "
+                     "y da comparaciones más confiables que una foto de expediente."))
+
+    f.append(P("3. Enlazarlo desde la app", "h3"))
+    f.append(P("La app nunca registra rostros ni guarda la llave. Cuando el cliente va a confirmar una operación, el "
+               "backend del banco ya sabe quién es porque inició sesión: busca su id biométrico, crea el token de "
+               "sesión y le regresa ambos a la app."))
+    f.append(code(f"""
+// Backend del banco: autentica al cliente y crea la sesión
+//   POST {PRE_URL}/v1/session   (X-API-Key)
+//   -> {{"session_token": "...", "ttl_seconds": 900}}
+// Respuesta a la app: {{"token": "...", "customerId": "CLI-000123"}}
+
+val sesion = backend.sesionBiometrica()
+val config = FaceVerifyConfig.forFaceId("{PRE_URL}", sesion.token)
+verificacion.launch(
+    FaceVerifyRequest(
+        customerId = sesion.customerId,      // el mismo id con el que se registró el rostro
+        config = config,
+        operationId = folio,
+        operationType = "transferencia",
+    )
+)
+"""))
+    f.append(Spacer(1, 4))
+    f += bullets([
+        "El servicio compara el rostro capturado contra el registrado con ese id. Si el id no existe, el "
+        "resultado es <b>NOT_ENROLLED</b>.",
+        "El id lo entrega el backend, no lo elige la app: así una app modificada no puede verificarse contra el "
+        "rostro de otra persona. Para producción, conviene además que el backend confirme el resultado con el "
+        "servicio antes de ejecutar la operación, en lugar de confiar solo en lo que reporta la app.",
+        "En el panel, el Catálogo muestra los ids registrados y el tablero, cada verificación con su resultado.",
+    ])
+    f.append(callout("<b>Antes de probar desde celulares</b>, confirmar que " + PRE_URL + " responde desde la red "
+                     "celular o Wi-Fi de los teléfonos de prueba (GET /v1/health), y que el balanceador y el WAF "
+                     "permiten los POST multipart a /v1/liveness/nonce, /v1/liveness-batch y /v1/faces/verify. "
+                     "Hasta ahora el servicio se ha usado con el widget web."))
+    return f
+
+
+def contenido_registro():
+    return [NextPageTemplate("inner"), PageBreak()] + seccion_registro()
+
+
 def contenido():
     f = [NextPageTemplate("inner"), PageBreak()]
 
@@ -325,7 +454,7 @@ def contenido():
         ("3", "cuadros votados en la prueba de vida"),
         ("1", "llamada para lanzarla desde la app"),
     ]))
-    f.append(Spacer(1, 16))
+    f.append(Spacer(1, 12))
     f.append(GreenHeading("Cómo lo vive el cliente"))
     f.append(steps([
         ("Confirma su operación", "Autoriza una transferencia, un alta de beneficiario o un cambio de datos, como siempre."),
@@ -333,7 +462,7 @@ def contenido():
         ("Verificación en segundo plano", "La cámara frontal toma varios cuadros, elige los mejores y los envía cifrados a la API."),
         ("Sigue su camino", "Si se aprueba, la operación continúa. Si no, la app decide: reintento o validación adicional."),
     ]))
-    f.append(Spacer(1, 14))
+    f.append(Spacer(1, 9))
     f.append(P("Cómo funciona por dentro", "h3"))
     f.append(Spacer(1, 4))
     f.append(Flow([
@@ -342,7 +471,7 @@ def contenido():
         ("API biométrica", "Nonce, prueba de vida con 3 cuadros y comparación 1:1"),
         ("Decisión", "La app recibe el resultado y lo registra en su bitácora"),
     ]))
-    f.append(Spacer(1, 14))
+    f.append(Spacer(1, 9))
     f.append(P("Qué se entrega", "h3"))
     f.append(table(
         ["Archivo", "Qué es"],
@@ -351,7 +480,7 @@ def contenido():
              "Repositorio Maven con la librería y la lista de sus dependencias. Es la forma recomendada de instalarla."],
             ["nebuia_faceverify_android-0.1.0.aar", "La librería sola, para instalarla a mano."],
             ["FaceVerify-demo-0.1.0.apk", "App demostrativa que simula una transferencia de punta a punta."],
-            ["Esta guía", "Instalación, integración, resultados, API, seguridad y pruebas."],
+            ["Registro-Rostros-FaceVerify.pdf", "Registro de rostros de prueba, como documento aparte."],
         ],
         [0.42, 0.58],
     ))
@@ -402,6 +531,10 @@ dependencies {
                "y se cambia el número de versión."))
     f.append(P("Si se prefiere instalar el AAR a mano, sin el repositorio Maven, ver el anexo al final de esta guía."))
 
+    # Registro de rostros
+    f.append(PageBreak())
+    f += seccion_registro()
+
     # 3. Integración
     f.append(PageBreak())
     f += section(
@@ -414,7 +547,7 @@ dependencies {
     f.append(P("La llave de API del servicio biométrico vive solo en el backend del banco. Antes de cada "
                "verificación, el backend pide un token de corta duración (15 minutos) y se lo pasa a la app."))
     f.append(code("""
-POST https://<servicio-biometrico>/v1/session
+POST https://biometricopre.bancrea.com/v1/session
 X-API-Key: <llave de API, solo en el backend>
 
 200 {"session_token": "...", "ttl_seconds": 900}
@@ -438,10 +571,10 @@ private val verificacion = registerForActivityResult(FaceVerifyContract()) { res
     f.append(code("""
 private fun alConfirmar(folio: String) = lifecycleScope.launch {
     val token = backend.crearSesionBiometrica()                          // paso 1
-    val config = FaceVerifyConfig.forFaceId("https://<servicio-biometrico>", token)
+    val config = FaceVerifyConfig.forFaceId("https://biometricopre.bancrea.com", token)
     verificacion.launch(
         FaceVerifyRequest(
-            customerId = cliente.idBiometrico,           // id con el que se registró su rostro
+            customerId = cliente.idBiometrico,           // ver "Registro de rostros"
             config = config,
             operationId = folio,
             operationType = "transferencia",
@@ -608,8 +741,8 @@ val config = FaceVerifyConfig(
     f.append(P("App demostrativa", "h3"))
     f += bullets([
         "Instalar <b>FaceVerify-demo-0.1.0.apk</b> en el celular de prueba.",
-        "En \"Servidor (solo pruebas)\" capturar la URL del servicio biométrico de pruebas, una llave de API de "
-        "pruebas y el id de un usuario con rostro registrado.",
+        "En \"Servidor (solo pruebas)\" capturar " + PRE_URL + ", una llave de API de pruebas y el id de un "
+        "usuario con rostro registrado.",
         "Tocar <b>Transferir</b>. La demo muestra cada resultado y guarda una bitácora con porcentaje de aprobación y "
         "tiempos; \"Copiar bitácora\" la entrega en JSON para el informe de pruebas de campo.",
     ])
@@ -636,12 +769,13 @@ val config = FaceVerifyConfig(
     f.append(table(
         ["Paso", "Qué sucede"],
         [
-            ["1", "El backend expone un endpoint que crea el token de sesión del servicio biométrico."],
-            ["2", "La app instala la librería (repositorio Maven local) y registra el contrato en las pantallas de confirmación."],
-            ["3", "La app lanza la verificación en las operaciones del piloto y guarda toLogJson() en su bitácora."],
-            ["4", "Se define qué hacer en cada estado: reintento, validación adicional u otro factor."],
-            ["5", "Cumplimiento revisa el aviso de privacidad y el consentimiento del enrolamiento."],
-            ["6", "Pruebas de campo con la app demostrativa y con la app del banco en los celulares del piloto."],
+            ["1", "Se registran los rostros de los usuarios de prueba en el servicio PRE (panel o API)."],
+            ["2", "El backend expone un endpoint que crea el token de sesión y regresa el id biométrico del cliente."],
+            ["3", "La app instala la librería (repositorio Maven local) y registra el contrato en las pantallas de confirmación."],
+            ["4", "La app lanza la verificación en las operaciones del piloto y guarda toLogJson() en su bitácora."],
+            ["5", "Se define qué hacer en cada estado: reintento, validación adicional u otro factor."],
+            ["6", "Cumplimiento revisa el aviso de privacidad y el consentimiento del enrolamiento."],
+            ["7", "Pruebas de campo con la app demostrativa y con la app del banco en los celulares del piloto."],
         ],
         [0.1, 0.9],
     ))
@@ -684,12 +818,14 @@ dependencies {
     return f
 
 
-def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(AQUI, "..", "Guia-Integracion-FaceVerify-Android.pdf")
+def build(spec, contenido_fn, out_dir):
+    DOC.clear()
+    DOC.update(spec)
+    out = os.path.join(out_dir, spec["archivo"])
     doc = BaseDocTemplate(
         out,
         pagesize=letter,
-        title="Guía de integración · Verificación biométrica en Android",
+        title=spec["titulo"],
         author="NebuIA · Equipo de Identidad Digital",
         subject="Módulo NebuIA FaceVerify para la app Android de Banco Bancrea",
     )
@@ -699,8 +835,14 @@ def main():
         PageTemplate(id="cover", frames=[cover_frame], onPage=draw_cover),
         PageTemplate(id="inner", frames=[frame], onPage=draw_inner),
     ])
-    doc.build(contenido())
+    doc.build(contenido_fn())
     print(os.path.abspath(out))
+
+
+def main():
+    out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(AQUI, "..")
+    build(GUIA, contenido, out_dir)
+    build(REGISTRO, contenido_registro, out_dir)
 
 
 if __name__ == "__main__":

@@ -243,4 +243,4 @@ Se necesita JDK 17 y el NDK 27.0.12077973 (lo instala Android Studio desde el SD
 | `faceverify/src/main/cpp/` | Detector de rostro (RFB-320 sobre ncnn 20230816, precompilado) |
 | `faceverify/src/main/assets/nebuia_fv_face.*` | Modelo del detector (el mismo `det1` de `nebuia_native_android`) |
 | `app/` | App demo |
-| `docs/` | Guía de integración para el banco (PDF) y su generador (`docs/guia/generar_guia.py`) |
+| `docs/` | Guía de integración y registro de rostros para el banco (PDF), y su generador (`docs/guia/generar_guia.py`) |
